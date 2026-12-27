@@ -35,10 +35,9 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // 4. App configuration: Read-only for client app features (Gemini key, etc.), writes restricted to Admin SDK.
+    // 4. App configuration may contain private operational settings or secrets.
     match /app_config/{document} {
-      allow read: if true;
-      allow write: if false;
+      allow read, write: if false;
     }
 
     // 5. Only staff-administered, source-dated reference data is public.

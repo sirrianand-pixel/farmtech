@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -56,18 +55,6 @@ class _DiseaseCheckerPageState extends State<DiseaseCheckerPage> {
 
     if (customKey.trim().isNotEmpty) {
       _geminiApiKey = customKey.trim();
-    } else {
-      try {
-        final doc = await FirebaseFirestore.instance.collection('app_config').doc('ai').get();
-        if (doc.exists && doc.data() != null && doc.data()!['gemini_api_key'] != null) {
-          final key = doc.data()!['gemini_api_key'].toString().trim();
-          if (key.isNotEmpty) {
-            _geminiApiKey = key;
-          }
-        }
-      } catch (e) {
-        debugPrint('Could not fetch gemini_api_key from Firestore: $e');
-      }
     }
 
     if (!mounted) return;
@@ -262,15 +249,18 @@ class _DiseaseCheckerPageState extends State<DiseaseCheckerPage> {
       );
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _image = picked;
         _imageBytes = bytes;
         _result = null;
         _diseaseModel = null;
+        _diagnosticSource = null;
         _error = null;
       });
       await _analyzeDisease();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = 'Could not open camera/gallery: $e';
       });
@@ -282,6 +272,8 @@ class _DiseaseCheckerPageState extends State<DiseaseCheckerPage> {
       'gemini-3.5-flash',
       'gemini-3.5-flash-lite',
       'gemini-3.1-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
     ];
 
     const prompt = '''
@@ -397,7 +389,7 @@ If the image is not a plant or is too blurry to identify, set "needs_clearer_pho
   }
 
   Future<void> _analyzeDisease() async {
-    if (_image == null || _imageBytes == null) return;
+    if (!mounted || _image == null || _imageBytes == null) return;
 
     setState(() {
       _loading = true;
@@ -443,6 +435,7 @@ If the image is not a plant or is too blurry to identify, set "needs_clearer_pho
       final insufficient = result['needs_clearer_photo'] == true ||
           result['image_quality']?.toString().toLowerCase() == 'insufficient';
       if (insufficient) {
+        if (!mounted) return;
         setState(() {
           _loading = false;
           _result = null;
@@ -454,6 +447,7 @@ If the image is not a plant or is too blurry to identify, set "needs_clearer_pho
       }
 
       final enriched = DiseaseService.instance.enrichResult(result);
+      if (!mounted) return;
       setState(() {
         _result = result;
         _diseaseModel = enriched;
@@ -464,17 +458,15 @@ If the image is not a plant or is too blurry to identify, set "needs_clearer_pho
       return;
     }
 
-    // 4. Guaranteed Seamless Fallback: ICAR & CIBRC Knowledge Base
-    // Farmers NEVER encounter a crash screen or "ClientFailed to fetch"!
-    debugPrint('Engaging ICAR/CIBRC Knowledge Base automatic fallback...');
-    final fallbackData = _getOfflineDiagnostic('groundnut_tikka');
-    final fallbackEnriched = DiseaseService.instance.enrichResult(fallbackData);
+    // Never present an unrelated knowledge-base entry as a photo diagnosis.
+    if (!mounted) return;
     setState(() {
-      _result = fallbackData;
-      _diseaseModel = fallbackEnriched;
-      _diagnosticSource = 'Built-in Agricultural Knowledge Base';
       _loading = false;
-      _error = null;
+      _result = null;
+      _diseaseModel = null;
+      _diagnosticSource = null;
+      _error = 'Photo analysis is unavailable. No diagnosis was generated. '
+          'Check your connection or AI configuration, or browse the offline disease guides.';
     });
   }
 
@@ -861,7 +853,7 @@ If the image is not a plant or is too blurry to identify, set "needs_clearer_pho
                                   color: Color(0xFF2E7D32),
                                 ),
                                 label: const Text(
-                                  '🌾 Instant Knowledge Diagnosis',
+                                  'Browse Offline Disease Guides',
                                   style: TextStyle(color: Color(0xFF2E7D32)),
                                 ),
                                 style: OutlinedButton.styleFrom(

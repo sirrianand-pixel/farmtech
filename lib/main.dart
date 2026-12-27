@@ -137,7 +137,12 @@ class CropFollowService {
     return raw.split(',').where((s) => s.isNotEmpty).toList();
   }
 
-  static Future<String?> follow(String crop, [int? currentPrice]) async {
+  static Future<String?> follow(
+    String crop, [
+    int? currentPrice,
+    String? market,
+    String? district,
+  ]) async {
     final prefs = await SharedPreferences.getInstance();
     final list = await getFollowed();
     if (list.any((c) => c.toLowerCase() == crop.toLowerCase())) return null;
@@ -146,8 +151,11 @@ class CropFollowService {
     }
     list.add(crop);
     await prefs.setString(_followedKey, list.join(','));
-    if (currentPrice != null && currentPrice > 0) {
-      await prefs.setInt('price_${crop.toLowerCase()}', currentPrice);
+    if (currentPrice != null &&
+        currentPrice > 0 &&
+        market != null &&
+        district != null) {
+      await prefs.setInt(_priceKey(crop, market, district), currentPrice);
     }
     await _subscribe(crop);
     return null;
@@ -158,6 +166,10 @@ class CropFollowService {
     final list = await getFollowed();
     list.removeWhere((c) => c.toLowerCase() == crop.toLowerCase());
     await prefs.setString(_followedKey, list.join(','));
+    final cropPrefix = 'price_${_normalize(crop)}_';
+    for (final key in prefs.getKeys()) {
+      if (key.startsWith(cropPrefix)) await prefs.remove(key);
+    }
     await prefs.remove('price_${crop.toLowerCase()}');
     await _unsubscribe(crop);
   }
@@ -170,36 +182,57 @@ class CropFollowService {
     }
   }
 
-  static Future<void> checkAndNotify(List records) async {
+  static Future<void> checkAndNotify(
+    List records, {
+    Future<void> Function(String title, String body)? notify,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final followed = await getFollowed();
     if (followed.isEmpty) return;
-    for (var item in records) {
+    final sendNotification = notify ?? showGlobalNotification;
+    final followedCrops = followed.map(_normalize).toSet();
+    final recordsByMarket = <String, Map<dynamic, dynamic>>{};
+    for (final raw in records) {
+      if (raw is! Map) continue;
+      final item = raw;
       final String commodity = item['commodity']?.toString() ?? '';
-      final bool isTracked = followed.any(
-        (c) => c.toLowerCase() == commodity.toLowerCase(),
-      );
-      if (!isTracked) continue;
-      final double newPrice =
-          double.tryParse(item['modal_price']?.toString() ?? '') ?? 0;
+      if (!followedCrops.contains(_normalize(commodity))) continue;
+      final market = item['market']?.toString() ?? '';
+      final district = item['district']?.toString() ?? '';
+      final price = double.tryParse(item['modal_price']?.toString() ?? '') ?? 0;
+      if (commodity.isEmpty || price <= 0) continue;
+      recordsByMarket[_priceKey(commodity, market, district)] = item;
+    }
+
+    for (final entry in recordsByMarket.entries) {
+      final item = entry.value;
+      final commodity = item['commodity']?.toString() ?? '';
+      final market = item['market']?.toString() ?? '';
+      final district = item['district']?.toString() ?? '';
+      final newPrice =
+          (double.tryParse(item['modal_price']?.toString() ?? '') ?? 0).toInt();
       if (newPrice <= 0) continue;
-      final String priceKey = 'price_${commodity.toLowerCase()}';
+      final priceKey = entry.key;
       final int? oldPrice = prefs.getInt(priceKey);
-      
-      // Strictly notify ONLY when oldPrice exists and is different from newPrice
-      if (oldPrice != null && oldPrice != newPrice.toInt()) {
-        final diff = (newPrice.toInt() - oldPrice).abs();
+      if (oldPrice != null && oldPrice != newPrice) {
+        final diff = (newPrice - oldPrice).abs();
         final String dir = newPrice.toInt() > oldPrice
             ? '📈 Price Increased (+₹$diff)'
             : '📉 Price Decreased (-₹$diff)';
-        await showGlobalNotification(
+        await sendNotification(
           '⭐ $commodity $dir',
-          '₹$oldPrice → ₹${newPrice.toInt()}/qtl at ${item['market']} (${item['district']})',
+          '₹$oldPrice → ₹$newPrice/qtl at $market ($district)',
         );
       }
-      await prefs.setInt(priceKey, newPrice.toInt());
+      await prefs.setInt(priceKey, newPrice);
     }
   }
+
+  static String _normalize(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+
+  static String _priceKey(String crop, String market, String district) =>
+      'price_${_normalize(crop)}_${_normalize(market)}_${_normalize(district)}';
 }
 
 class MandiLiveScraper {
@@ -2039,12 +2072,22 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
     return matchSearch && matchDist;
   }).toList();
 
-  Future<void> _toggleFollow(String crop, [int? currentPrice]) async {
+  Future<void> _toggleFollow(
+    String crop, [
+    int? currentPrice,
+    String? market,
+    String? district,
+  ]) async {
     final already = _followed.any((c) => c.toLowerCase() == crop.toLowerCase());
     if (already) {
       await CropFollowService.unfollow(crop);
     } else {
-      final err = await CropFollowService.follow(crop, currentPrice);
+      final err = await CropFollowService.follow(
+        crop,
+        currentPrice,
+        market,
+        district,
+      );
       if (err != null && mounted) {
         ScaffoldMessenger.of(
           context,
@@ -2411,6 +2454,8 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
                                               modalPrice is num
                                                   ? modalPrice.toInt()
                                                   : int.tryParse(modalPrice.toString()),
+                                              item['market']?.toString(),
+                                              item['district']?.toString(),
                                             ),
                                           ),
                                         ],
@@ -2745,6 +2790,8 @@ class _MarketPricesPageState extends State<MarketPricesPage> {
                     _toggleFollow(
                       crop,
                       currentModalInt,
+                      item['market']?.toString(),
+                      item['district']?.toString(),
                     );
                   },
                 ),

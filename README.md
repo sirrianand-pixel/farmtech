@@ -58,8 +58,8 @@
 ### 3. AI Plant Disease Diagnosis & Store Directory
 - **Instant Photo Diagnosis**: Capture leaf symptoms using the camera or select an existing photo from the gallery.
 - **Dual-Engine Intelligence**:
-  - **Cloud Google Gemini AI**: Cloud-hosted vision analysis with zero farmer-side API key friction.
-  - **Built-in Agricultural Knowledge Engine**: Offline/fallback expert rule base covering fungal, bacterial, viral, and pest damages across major Indian crops.
+  - **Optional Gemini Vision analysis**: Requires an explicitly configured AI provider; keys are not stored in client-readable Firestore.
+  - **Offline Agricultural Knowledge Base**: Farmers can browse curated crop disease guides without a network connection. Failed image analysis does not produce a guessed diagnosis.
 - **CIBRC & ICAR Certified Cures**:
   - Chemical & Organic Active Ingredients (e.g., Mancozeb 75% WP, Chlorpyrifos 20% EC, Imidacloprid).
   - Exact dosage per litre of water and acre.
@@ -202,7 +202,7 @@ FarmTech/
 │   ├── mysql_sync.py               # Firestore to MySQL Workbench sync worker
 │   ├── publish_update.py           # CLI tool to publish in-app version updates
 │   ├── register_mandi_scraper_task.ps1 # 30-min repeating Windows Task Scheduler installer
-│   └── set_gemini_key.py           # 1-command tool to set Gemini API key in Firestore
+│   └── set_gemini_key.py           # Validates a Gemini API key without storing it
 ├── test/                           # Automated test suites
 │   ├── disease_checker_test.dart   # Unit tests for models, Haversine, brand rendering
 │   └── widget_test.dart            # Flutter widget & scrub chart tests
@@ -313,9 +313,9 @@ python scripts/mysql_sync.py
 
 ---
 
-### 4. Gemini AI Configuration
+### 4. AI Diagnosis Configuration
 
-To configure the centralized Gemini API key in Cloud Firestore so all mobile users can diagnose crop diseases without manual key entry:
+The Gemini key validation helper never persists the key. Do not store a provider key in Firestore or embed a shared key in a public client build. Use the optional custom proxy with server-side secret storage, or use the built-in offline disease guides:
 ```powershell
 python scripts/set_gemini_key.py --key "YOUR_GOOGLE_AI_STUDIO_GEMINI_KEY"
 ```
@@ -352,7 +352,7 @@ flutter test
 ## 🔒 Security & Data Protection
 
 - **Credentials Safety**: `scripts/serviceAccountKey.json`, `.env`, and keystores are strictly guarded in `.gitignore`.
-- **Firestore Security Rules**: Configured in `firestore.rules` to enforce read/write permissions on `mandi_prices`, `marketplace`, `agro_stores`, and `app_config`.
+- **Firestore Security Rules**: Configured in `firestore.rules` to enforce read/write permissions on `mandi_prices`, `marketplace`, `agro_stores`, and private `app_config`.
 - **Safe Fallbacks**: Zero-crash design ensures that if a network connection is lost or an API is unkeyed, the app gracefully degrades to the local expert agricultural engine.
 
 ---
